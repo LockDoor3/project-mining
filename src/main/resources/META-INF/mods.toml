@@ -1,0 +1,33 @@
+modLoader="javafml"
+loaderVersion="[47,48)"
+license="All rights reserved"
+[[mods]]
+modId="project_mining"
+version="0.1.14"
+displayName="Project Mining"
+authors="SSS_Loc"
+description="Virtual mining equipment for Project Crypto Exchange."
+[[dependencies.project_mining]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.project_mining]]
+modId="forge"
+mandatory=true
+versionRange="[47.4.0,48)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.project_mining]]
+modId="mekanism"
+mandatory=true
+versionRange="[10.4.16,11)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.project_mining]]
+modId="projecte_crypto"
+mandatory=true
+versionRange="[1.0.1]"
+ordering="AFTER"
+side="BOTH"

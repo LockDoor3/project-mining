@@ -1,0 +1,22 @@
+buildscript {
+    repositories { maven { url = 'https://maven.minecraftforge.net' }; mavenCentral(); gradlePluginPortal() }
+    dependencies { classpath 'net.minecraftforge.gradle:ForgeGradle:6.0.54' }
+}
+apply plugin: 'net.minecraftforge.gradle'
+group = 'com.sss.mining'
+version = '0.1.14'
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+minecraft {
+    mappings channel: 'official', version: '1.20.1'
+    runs {
+        client { workingDirectory project.file('run'); mods { project_mining { source sourceSets.main } } }
+        server { workingDirectory project.file('server'); args '--nogui'; mods { project_mining { source sourceSets.main } } }
+    }
+}
+dependencies { minecraft 'net.minecraftforge:forge:1.20.1-47.4.0' }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+jar.finalizedBy('reobfJar')
+
+minecraft.runs {
+    gameTestServer { workingDirectory project.file('work/smoke'); property 'forge.enabledGameTestNamespaces','project_mining'; mods { project_mining { source sourceSets.main } } }
+}

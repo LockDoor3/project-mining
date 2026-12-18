@@ -1,0 +1,271 @@
+package com.sss.mining;
+
+import java.math.*;
+import java.util.*;
+import net.minecraft.core.*;
+import net.minecraft.nbt.*;
+import net.minecraft.world.*;
+import net.minecraft.world.entity.player.*;
+import net.minecraft.world.item.*;
+import net.minecraft.world.level.block.entity.*;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraftforge.common.capabilities.*;
+import net.minecraftforge.common.util.LazyOptional;
+
+final class Rig extends BlockEntity implements MenuProvider {
+    Ports io=new Ports(this);
+    UUID owner,recipient,serial=UUID.randomUUID();
+    String ownerName="",name="";
+    boolean enabled,dirty=true,publicAccess;
+    boolean asic(){return getBlockState().is(Mining.ASIC.get());}
+    boolean canAccess(Player p){return publicAccess||owns(p);}
+    int coin,mode,progress,status=-1,power,count,speed,volume;
+    final ItemStack[] display=new ItemStack[6];
+    long hash,sequence;
+    BigDecimal work=BigDecimal.ZERO;
+    final Map<String,BigDecimal> fractions=new HashMap<>();
+    final CompoundTag paused=new CompoundTag();
+    Rig(BlockPos pos,BlockState state){super(Mining.TYPE.get(),pos,state);}
+    public Component getDisplayName(){return getBlockState().getBlock().getName();}
+    public Panel createMenu(int id,Inventory inv,Player player){return canAccess(player)?new Panel(id,inv,this):null;}
+    boolean owns(Player p){return p.getUUID().equals(owner);}
+    void changed(){
+        dirty=true;
+        if(level!=null&&!level.isClientSide){
+            setChanged();
+            level.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),2);
+        }
+    }
+    public <T> LazyOptional<T> getCapability(Capability<T> cap,Direction side){
+        if(cap==ForgeCapabilities.ENERGY)return side==getBlockState().getValue(Rack.FACE).getOpposite()?io.power.cast():LazyOptional.empty();
+        if(cap==ForgeCapabilities.ITEM_HANDLER&&asic())return LazyOptional.empty();
+        if(cap==ForgeCapabilities.ITEM_HANDLER)return side==Direction.UP?io.top.cast():side==Direction.DOWN?io.bottom.cast():LazyOptional.empty();
+        return super.getCapability(cap,side);
+    }
+    public void invalidateCaps(){super.invalidateCaps();io.invalidate();}
+    public void reviveCaps(){super.reviveCaps();resetPorts();}
+    void resetPorts(){
+        Ports old=io;
+        old.invalidate();
+        io=new Ports(this);
+        io.energy=old.energy;
+        io.slots.deserializeNBT(old.slots.serializeNBT());
+        dirty=true;
+    }
+    @Override public void setBlockState(BlockState state){
+        boolean rotate=io!=null&&getBlockState().getValue(Rack.FACE)!=state.getValue(Rack.FACE);
+        super.setBlockState(state);
+        if(rotate)resetPorts();
+    }
+    int capacity(){
+        if(asic())return Math.max(Rules.buffer.get(),Yield.power(Rules.ASIC_FE,100+Rules.maxSpeed.get()*Rules.speed.get(),0));
+        return serverRack()?(int)Math.min(Integer.MAX_VALUE,Math.max(Math.max(100_000L,3L*Rules.buffer.get()),Yield.power(Rules.base.get()+18*Rules.fe[5].get(),100+Rules.maxSpeed.get()*Rules.speed.get(),0))):Rules.buffer.get();}
+    boolean serverRack(){return getBlockState().is(Mining.SERVER_RACK.get());}
+    boolean accepts(ItemStack stack){return !asic()&&stack.getItem() instanceof Gpu gpu&&gpu.module==serverRack();}
+    @Override public net.minecraft.world.phys.AABB getRenderBoundingBox(){
+        if(serverRack())return new net.minecraft.world.phys.AABB(getBlockPos()).expandTowards(0,1,0);
+        return super.getRenderBoundingBox();
+    }
+    ItemStack slot(int i){return io.slots.getStackInSlot(i);}
+    int upgrades(int i){return Math.min(Rules.limit(i),slot(i).getCount());}
+    private int speedPercent(){return 100+upgrades(6)*Rules.speed.get();}
+    void calculate(){
+        if(asic()){
+            speed=speedPercent();
+            count=1;hash=(long)speed*Rules.asicHash();
+            power=Yield.power(Rules.ASIC_FE,speed,upgrades(7)*Rules.saving.get());
+            dirty=false;return;
+        }
+        count=0; hash=0;
+        int watts=Rules.base.get();
+        speed=speedPercent();
+        for(int i=0;i<6;i++){
+            ItemStack s=slot(i);
+            if(accepts(s)&&s.getItem() instanceof Gpu g&&g.good(s)){
+                count++;
+                watts+=g.energyRate();
+                hash+=(long)g.hashRate()*speed;
+            }
+        }
+        power=count==0?0:Yield.power(watts,speed,upgrades(7)*Rules.saving.get());
+        dirty=false;
+    }
+    // Machine-owned slots keep their contents and install timer when the UI is closed.
+    final SimpleContainer staging=new SimpleContainer(2){
+        @Override public void setChanged(){super.setChanged();Rig.this.setChanged();}
+    };
+    int installTicks,installTarget=-1;
+    int upgradeType(ItemStack stack){
+        if(!stack.isEmpty())for(int i=6;i<9;i++)if(io.slots.isItemValid(i,stack))return i;
+        return -1;
+    }
+    void installTick(){
+        var in=staging.getItem(0);
+        if(in.isEmpty()&&installTicks==0)return;
+        int target=upgradeType(in);
+        if(target!=installTarget){installTicks=0;installTarget=target;}
+        if(target<6||slot(target).getCount()>=Rules.limit(target)
+                ||!slot(target).isEmpty()&&!ItemStack.isSameItemSameTags(slot(target),in)){
+            installTicks=0;return;
+        }
+        if(++installTicks>=20){
+            staging.setItem(0,io.slots.insertItem(target,in,false));
+            installTicks=0;
+        }
+        setChanged();
+    }
+    void tick(){
+        installTick();
+        if(dirty||(level.getGameTime()+worldPosition.asLong())%20==0)calculate();
+        int next=!enabled?0:recipient==null?1:count==0?2:
+            mode!=0&&level.hasNeighborSignal(worldPosition)!=(mode==1)?3:io.energy<power?4:5;
+        int sound=next==5&&upgrades(8)==0?count:0;
+        if(next!=status||sound!=volume){
+            volume=sound;status=next;
+            int led=status==5?2:status==4?1:0;
+            if(getBlockState().getValue(Rack.LED)!=led)level.setBlock(worldPosition,getBlockState().setValue(Rack.LED,led),2);
+            level.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),2);
+        }
+        if(status!=5)return;
+        io.energy-=power;
+        long actual=asic()?hash:0;
+        if(!asic())for(int i=0;i<6;i++){
+            ItemStack s=slot(i);
+            if(accepts(s)&&s.getItem() instanceof Gpu g&&g.good(s)){
+                long delta=Math.min(speed,g.max()-Gpu.wear(s));
+                actual+=g.hashRate()*delta;
+                s.getOrCreateTag().putLong("Work",Gpu.wear(s)+delta);
+                if(!g.good(s))changed();
+            }
+        }
+        work=work.add(Rules.rate(coin).multiply(BigDecimal.valueOf(actual)));
+        if(++progress>=Rules.seconds.get()*20)settle();
+        setChanged();
+    }
+    // Each payee and coin retain their own unfinished period.
+    void select(UUID target,int asset){
+        if(recipient!=null&&progress>0){
+            var old=new CompoundTag();
+            old.putInt("Ticks",progress);old.putString("Work",work.toPlainString());
+            paused.put(recipient+"_"+coin,old);
+        }
+        recipient=target;coin=asset;
+        String key=target+"_"+asset;
+        var saved=paused.getCompound(key);
+        progress=Math.max(0,Math.min(72000,saved.getInt("Ticks")));
+        work=decimal(saved.getString("Work"));paused.remove(key);
+        setChanged();
+    }
+    void settle(){
+        if(work.signum()>0&&recipient!=null){
+            int d=Rules.spread.get()*100;
+            String key=recipient+"_"+coin;
+            var payment=Yield.split(work.multiply(BigDecimal.valueOf(10000+level.random.nextInt(2*d+1)-d))
+                .add(fractions.getOrDefault(key,BigDecimal.ZERO)));
+            if(payment.amount().signum()>0)Claims.get(level.getServer()).record(serial,++sequence,recipient,coin,payment.amount());
+            fractions.put(key,payment.remainder());
+            work=BigDecimal.ZERO;progress=0;
+        }
+        setChanged();
+    }
+    protected void saveAdditional(CompoundTag t){
+        super.saveAdditional(t);
+        t.put("UpgradeInput",staging.getItem(0).save(new CompoundTag()));
+        t.put("UpgradeOutput",staging.getItem(1).save(new CompoundTag()));
+        t.putInt("Install",installTicks);
+        t.putBoolean("Public",publicAccess);t.putUUID("Serial",serial);t.putLong("Seq",sequence);
+        if(owner!=null)t.putUUID("Owner",owner);
+        if(recipient!=null)t.putUUID("To",recipient);
+        t.putString("OwnerName",ownerName);t.putString("Name",name);
+        t.put("Items",io.slots.serializeNBT());t.putInt("Energy",io.energy);
+        t.putInt("Coin",coin);t.putInt("Mode",mode);t.putBoolean("On",enabled);
+        t.putInt("Ticks",progress);t.putString("Work",work.toPlainString());
+        CompoundTag f=new CompoundTag();
+        fractions.forEach((k,v)->f.putString(k,v.toPlainString()));t.put("Remainders",f);t.put("Paused",paused.copy());
+    }
+    static BigDecimal decimal(String s){return s.matches("[0-9]{1,40}([.][0-9]{1,24})?")?new BigDecimal(s):BigDecimal.ZERO;}
+    public void load(CompoundTag t){
+        super.load(t);
+        staging.setItem(0,ItemStack.of(t.getCompound("UpgradeInput")));
+        staging.setItem(1,ItemStack.of(t.getCompound("UpgradeOutput")));
+        installTarget=upgradeType(staging.getItem(0));
+        installTicks=Math.min(19,Math.max(0,t.getInt("Install")));
+        publicAccess=t.getBoolean("Public");
+        if(t.hasUUID("Serial"))serial=t.getUUID("Serial");
+        sequence=Math.max(0,t.getLong("Seq"));
+        owner=t.hasUUID("Owner")?t.getUUID("Owner"):null;
+        recipient=t.hasUUID("To")?t.getUUID("To"):null;
+        ownerName=t.getString("OwnerName");name=t.getString("Name");
+        CompoundTag items=t.getCompound("Items");
+        if(items.getInt("Size")==9){
+            io.slots.deserializeNBT(items);
+            if(asic())for(int i=0;i<6;i++)io.slots.setStackInSlot(i,ItemStack.EMPTY);
+        }
+        io.energy=Math.max(0,Math.min(capacity(),t.getInt("Energy")));
+        coin=Math.floorMod(t.getInt("Coin"),9);mode=Math.floorMod(t.getInt("Mode"),3);enabled=t.getBoolean("On");
+        progress=Math.max(0,Math.min(72000,t.getInt("Ticks")));work=decimal(t.getString("Work"));
+        paused.getAllKeys().clear();paused.merge(t.getCompound("Paused"));
+        fractions.clear();CompoundTag f=t.getCompound("Remainders");
+        for(String k:f.getAllKeys())fractions.put(k,decimal(f.getString(k)));
+        dirty=true;
+    }
+    public CompoundTag getUpdateTag(){
+        var t=new CompoundTag();t.putInt("Volume",volume);
+        t.putInt("FanSpeedPct",speedPercent());
+        for(int i=0;i<6;i++)if(slot(i).getItem() instanceof Gpu g){t.putInt("G"+i,g.module?7:g.index+1);t.putBoolean("Run"+i,status==5&&g.good(slot(i)));}
+        return t;
+    }
+    public ClientboundBlockEntityDataPacket getUpdatePacket(){return ClientboundBlockEntityDataPacket.create(this);}
+    int renderedCards, runningFans;
+    final float[] fanAngles=new float[6];
+    double fanClock=-1;
+    float fanSpeedMultiplier=1;
+    private volatile net.minecraftforge.client.model.data.ModelData rackModelData = net.minecraftforge.client.model.data.ModelData.EMPTY;
+
+    @Override public net.minecraftforge.client.model.data.ModelData getModelData(){
+        return rackModelData;
+    }
+
+    public void handleUpdateTag(CompoundTag t){
+        volume=t.getInt("Volume");
+        fanSpeedMultiplier=t.contains("FanSpeedPct")?Math.max(100,t.getInt("FanSpeedPct"))/100f:1;
+        int packed=0;
+        int previousFans=runningFans;
+        runningFans=0;
+        for(int i=0;i<6;i++){
+            int card=t.getInt("G"+i);
+            if(card>0&&(card<=Rules.GPUS.length||serverRack()&&card==7)){
+                packed|=card<<(i*3);
+                if(t.getBoolean("Run"+i))runningFans|=1<<i;
+            }
+        }
+        if(packed!=renderedCards || (serverRack() && previousFans!=runningFans)){
+            renderedCards=packed;
+            rackModelData=net.minecraftforge.client.model.data.ModelData.builder()
+                .with(RackModelData.CARDS,packed).with(RackModelData.RUNNING,runningFans).build();
+            if(level!=null&&level.isClientSide){
+                requestModelDataUpdate();
+                var state=getBlockState();
+                level.sendBlockUpdated(worldPosition,state,state,2);
+                if(serverRack()){
+                    var top=worldPosition.above();var other=level.getBlockState(top);
+                    if(other.getBlock() instanceof ServerRack && ServerRack.upper(other))
+                        level.sendBlockUpdated(top,other,other,2);
+                }
+            }
+        }
+        // Detached preview rigs have no chunk model.
+        if(level!=null)return;
+        for(int i=0;i<6;i++){
+            int n=t.getInt("G"+i);
+            display[i]=n==7?new ItemStack(Mining.MODULE.get()):n>0&&n<=6?new ItemStack(net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(Mining.id(Rules.GPUS[n-1]))):ItemStack.EMPTY;
+            if(!display[i].isEmpty()&&n!=7){
+                display[i].getOrCreateTag().putBoolean("Mounted",true);
+                display[i].getOrCreateTag().putBoolean("Spinning",t.getBoolean("Run"+i));
+            }
+        }
+    }
+    public void onDataPacket(net.minecraft.network.Connection c,ClientboundBlockEntityDataPacket p){if(p.getTag()!=null)handleUpdateTag(p.getTag());}
+}

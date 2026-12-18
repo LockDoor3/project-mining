@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "project_mining:basic_mining_rig",
+    "project_mining:asic_rock",
+    "project_mining:server_mining_rig"
+  ]
+}

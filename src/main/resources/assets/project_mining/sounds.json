@@ -1,0 +1,10 @@
+{
+  "hum": {
+    "sounds": [
+      {
+        "name": "mekanism:item/gravitational_modulation_unit",
+        "attenuation_distance": 16
+      }
+    ]
+  }
+}

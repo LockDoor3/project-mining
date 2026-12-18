@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "project_mining:item/gpu_module_170hx_mounted_on"
+  }
+}

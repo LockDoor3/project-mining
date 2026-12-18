@@ -1,0 +1,76 @@
+#Range: 1 ~ 1000000000
+buffer = 10000
+#Range: 0 ~ 100000
+rigFE = 20
+#Range: 1 ~ 3600
+intervalSeconds = 10
+#Range: 0 ~ 50
+variationPercent = 5
+#Range: 0 ~ 10
+speedPercent = 1
+#Range: 0 ~ 10
+savingPercent = 1
+#Range: 0 ~ 64
+speedLimit = 64
+#Range: 0 ~ 64
+energyLimit = 64
+
+[rtx_2060_ti]
+	#Range: 1 ~ 100000
+	mh = 32
+	#Range: 1 ~ 1000000
+	fe = 100
+	#Range: 1 ~ 100000000
+	seconds = 21600
+
+[rtx_3060_ti]
+	#Range: 1 ~ 100000
+	mh = 48
+	#Range: 1 ~ 1000000
+	fe = 150
+	#Range: 1 ~ 100000000
+	seconds = 43200
+
+[rtx_3090_ti]
+	#Range: 1 ~ 100000
+	mh = 72
+	#Range: 1 ~ 1000000
+	fe = 225
+	#Range: 1 ~ 100000000
+	seconds = 86400
+
+[rtx_4090_ti]
+	#Range: 1 ~ 100000
+	mh = 108
+	#Range: 1 ~ 1000000
+	fe = 330
+	#Range: 1 ~ 100000000
+	seconds = 172800
+
+[rtx_5090_ti]
+	#Range: 1 ~ 100000
+	mh = 162
+	#Range: 1 ~ 1000000
+	fe = 550
+	#Range: 1 ~ 100000000
+	seconds = 259200
+
+[cmp_170hx]
+	#Range: 1 ~ 100000
+	mh = 243
+	#Range: 1 ~ 1000000
+	fe = 750
+	#Range: 1 ~ 100000000
+	seconds = 604800
+
+[coinsPerHourAt32MH]
+	BTC = "0.01"
+	ETH = "0.333333333333333333"
+	BNB = "1.666666666666666667"
+	SOL = "6.666666666666666667"
+	XRP = "500"
+	DOGE = "5000"
+	TRX = "4000"
+	ADA = "1666.666666666666666667"
+	AVAX = "40"
+
